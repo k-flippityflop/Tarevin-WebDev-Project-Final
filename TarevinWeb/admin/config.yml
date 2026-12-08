@@ -1,0 +1,30 @@
+backend:
+  name: git-gateway
+  branch: main
+
+media_folder: "TarevinWeb/images/articles"
+public_folder: "/images/articles"
+
+collections:
+  - name: "articles"
+    label: "Articles"
+    files:
+      - name: "articles_list"
+        label: "Published Articles"
+        file: "TarevinWeb/articles.json"
+        fields:
+          - label: "Articles"
+            name: "articles"
+            widget: "list"
+            summary: "{{fields.title}} ({{fields.date}})"
+            fields:
+              - { label: "Slug / ID", name: "id", widget: "string", hint: "Short lowercase hyphenated name, e.g. diabetic-foot-care-guide" }
+              - { label: "Title", name: "title", widget: "string" }
+              - { label: "Publish Date", name: "date", widget: "datetime", date_format: "YYYY-MM-DD", time_format: false }
+              - { label: "Category", name: "category", widget: "string", default: "Wound Healing Science" }
+              - { label: "Author", name: "author", widget: "string", default: "Dr. Ajay Chaudhary" }
+              - { label: "Summary", name: "summary", widget: "text", hint: "2-3 sentences shown on the article card" }
+              - label: "Paragraphs"
+                name: "content"
+                widget: "list"
+                field: { label: "Paragraph", name: "paragraph", widget: "text" }
