@@ -1,7 +1,30 @@
 const menuToggle = document.getElementById('menu-toggle');
 const navbar = document.querySelector('.navbar');
 const themeToggle = document.getElementById('theme-toggle');
-const catToggle = document.getElementById('cat-toggle');
+
+const THEME_STORAGE_KEY = 'tarevin_theme';
+
+function applyTheme(theme) {
+    const isDark = theme === 'dark';
+    document.documentElement.classList.toggle('dark', isDark);
+    if (themeToggle) {
+        themeToggle.setAttribute('aria-pressed', String(isDark));
+    }
+}
+
+const savedTheme = localStorage.getItem(THEME_STORAGE_KEY);
+if (savedTheme === 'dark' || savedTheme === 'light') {
+    applyTheme(savedTheme);
+}
+
+if (themeToggle) {
+    themeToggle.addEventListener('click', () => {
+        const isDark = !document.documentElement.classList.contains('dark');
+        const nextTheme = isDark ? 'dark' : 'light';
+        localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
+        applyTheme(nextTheme);
+    });
+}
 
 if (menuToggle && navbar) {
     menuToggle.addEventListener('click', () => {
@@ -11,7 +34,6 @@ if (menuToggle && navbar) {
 }
 
 const navLinks = document.querySelectorAll('.site-nav__link');
-
 navLinks.forEach((link) => {
     link.addEventListener('click', () => {
         if (navbar && menuToggle) {
@@ -22,6 +44,7 @@ navLinks.forEach((link) => {
 });
 
 const pointer = { x: null, y: null };
+const ripples = [];
 
 window.addEventListener('pointermove', (e) => {
     pointer.x = e.clientX;
@@ -33,10 +56,21 @@ window.addEventListener('pointerleave', () => {
     pointer.y = null;
 });
 
+window.addEventListener('pointerdown', (e) => {
+    ripples.push({
+        x: e.clientX,
+        y: e.clientY,
+        radius: 0,
+        maxRadius: 240,
+        strength: 2.8
+    });
+});
+
 function createScopedHexNet(container, options = {}) {
     if (!container) return;
 
     const { fadeRight = false, fadeBottom = false, alphaScale = 1 } = options;
+    const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     const computedPos = getComputedStyle(container).position;
     if (computedPos === 'static') {
@@ -69,8 +103,8 @@ function createScopedHexNet(container, options = {}) {
     container.prepend(canvas);
 
     const ctx = canvas.getContext('2d');
-    const hexRadius = 14; 
-    const influenceRadius = 75;
+    const hexRadius = 15;
+    const influenceRadius = 105;
     let vertices = [];
     let hexagons = [];
 
@@ -100,7 +134,8 @@ function createScopedHexNet(container, options = {}) {
                 x: vx,
                 y: vy,
                 vx: 0,
-                vy: 0
+                vy: 0,
+                glow: 0
             };
             vertexMap.set(key, v);
             vertices.push(v);
@@ -149,231 +184,154 @@ function createScopedHexNet(container, options = {}) {
     }
 
     function render() {
-        if (document.documentElement.classList.contains('cat')) {
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
-            requestAnimationFrame(render);
-            return;
-        }
-
         ctx.clearRect(0, 0, canvas.width, canvas.height);
 
         const rect = container.getBoundingClientRect();
-        const localPointerX = pointer.x !== null ? pointer.x - rect.left : null;
-        const localPointerY = pointer.y !== null ? pointer.y - rect.top : null;
+        const isVisible = rect.bottom > 0 && rect.top < window.innerHeight;
 
-        for (let i = 0; i < vertices.length; i++) {
-            const v = vertices[i];
+        if (isVisible) {
+            const localPointerX = pointer.x !== null ? pointer.x - rect.left : null;
+            const localPointerY = pointer.y !== null ? pointer.y - rect.top : null;
 
-            if (localPointerX !== null && localPointerY !== null) {
-                const dx = v.x - localPointerX;
-                const dy = v.y - localPointerY;
-                const dist = Math.hypot(dx, dy);
-                if (dist > 0 && dist < influenceRadius) {
-                    const push = ((influenceRadius - dist) / influenceRadius) * 0.45;
-                    v.vx += (dx / dist) * push;
-                    v.vy += (dy / dist) * push;
+            const localRipples = [];
+            for (let r = 0; r < ripples.length; r++) {
+                const rp = ripples[r];
+                const lx = rp.x - rect.left;
+                const ly = rp.y - rect.top;
+                if (lx > -rp.maxRadius && lx < canvas.width + rp.maxRadius &&
+                    ly > -rp.maxRadius && ly < canvas.height + rp.maxRadius) {
+                    localRipples.push({ x: lx, y: ly, radius: rp.radius, strength: rp.strength, maxRadius: rp.maxRadius });
                 }
             }
 
-            v.vx += (v.baseX - v.x) * 0.06;
-            v.vy += (v.baseY - v.y) * 0.06;
-            v.vx *= 0.84;
-            v.vy *= 0.84;
-            v.x += v.vx;
-            v.y += v.vy;
-        }
+            for (let i = 0; i < vertices.length; i++) {
+                const v = vertices[i];
+                let targetGlow = 0;
 
-        const isDark = document.documentElement.classList.contains('dark');
-        const baseLineAlpha = isDark ? 0.075 : 0.09;
-        const baseNodeAlpha = isDark ? 0.14 : 0.17;
+                if (!prefersReducedMotion && localPointerX !== null && localPointerY !== null) {
+                    const dx = v.x - localPointerX;
+                    const dy = v.y - localPointerY;
+                    const dist = Math.hypot(dx, dy);
+                    if (dist > 0 && dist < influenceRadius) {
+                        const factor = (influenceRadius - dist) / influenceRadius;
+                        const push = factor * 0.65;
+                        v.vx += (dx / dist) * push;
+                        v.vy += (dy / dist) * push;
+                        targetGlow = Math.max(targetGlow, factor);
+                    }
+                }
 
-        ctx.lineWidth = 0.85;
-        for (let h = 0; h < hexagons.length; h++) {
-            const pts = hexagons[h];
-            const midX = (pts[0].x + pts[3].x) * 0.5;
-            const midY = (pts[0].y + pts[3].y) * 0.5;
-            const mult = zoneMultiplier(midX, midY);
-            if (mult <= 0.01) continue;
+                if (!prefersReducedMotion && localRipples.length > 0) {
+                    for (let r = 0; r < localRipples.length; r++) {
+                        const rp = localRipples[r];
+                        const dx = v.x - rp.x;
+                        const dy = v.y - rp.y;
+                        const dist = Math.hypot(dx, dy);
+                        const band = Math.abs(dist - rp.radius);
+                        if (dist > 0 && band < 28) {
+                            const fade = 1 - rp.radius / rp.maxRadius;
+                            const wave = ((28 - band) / 28) * rp.strength * fade;
+                            v.vx += (dx / dist) * wave;
+                            v.vy += (dy / dist) * wave;
+                            targetGlow = Math.max(targetGlow, ((28 - band) / 28) * fade * 1.2);
+                        }
+                    }
+                }
 
-            ctx.strokeStyle = `rgba(255, 255, 255, ${(baseLineAlpha * mult).toFixed(4)})`;
-            ctx.beginPath();
-            ctx.moveTo(pts[0].x, pts[0].y);
-            for (let k = 1; k < 6; k++) {
-                ctx.lineTo(pts[k].x, pts[k].y);
+                v.glow += (targetGlow - v.glow) * 0.14;
+                v.vx += (v.baseX - v.x) * 0.065;
+                v.vy += (v.baseY - v.y) * 0.065;
+                v.vx *= 0.84;
+                v.vy *= 0.84;
+                v.x += v.vx;
+                v.y += v.vy;
             }
-            ctx.closePath();
-            ctx.stroke();
+
+            const isDark = document.documentElement.classList.contains('dark');
+            const baseLineAlpha = isDark ? 0.075 : 0.09;
+            const baseNodeAlpha = isDark ? 0.14 : 0.17;
+
+            ctx.lineWidth = 0.9;
+            for (let h = 0; h < hexagons.length; h++) {
+                const pts = hexagons[h];
+                const midX = (pts[0].x + pts[3].x) * 0.5;
+                const midY = (pts[0].y + pts[3].y) * 0.5;
+                const mult = zoneMultiplier(midX, midY);
+                if (mult <= 0.01) continue;
+
+                const hexGlow = (pts[0].glow + pts[2].glow + pts[4].glow) / 3;
+                const lineAlpha = Math.min(0.45, (baseLineAlpha + hexGlow * 0.24) * mult);
+
+                if (hexGlow > 0.08) {
+                    ctx.fillStyle = `rgba(127, 203, 196, ${(hexGlow * 0.11 * mult).toFixed(4)})`;
+                    ctx.beginPath();
+                    ctx.moveTo(pts[0].x, pts[0].y);
+                    for (let k = 1; k < 6; k++) ctx.lineTo(pts[k].x, pts[k].y);
+                    ctx.closePath();
+                    ctx.fill();
+                }
+
+                ctx.strokeStyle = hexGlow > 0.1
+                    ? `rgba(143, 224, 217, ${lineAlpha.toFixed(4)})`
+                    : `rgba(255, 255, 255, ${lineAlpha.toFixed(4)})`;
+
+                ctx.beginPath();
+                ctx.moveTo(pts[0].x, pts[0].y);
+                for (let k = 1; k < 6; k++) {
+                    ctx.lineTo(pts[k].x, pts[k].y);
+                }
+                ctx.closePath();
+                ctx.stroke();
+            }
+
+            for (let i = 0; i < vertices.length; i++) {
+                const v = vertices[i];
+                const mult = zoneMultiplier(v.x, v.y);
+                if (mult <= 0.01) continue;
+
+                const nodeAlpha = Math.min(0.75, (baseNodeAlpha + v.glow * 0.45) * mult);
+                const nodeRadius = 1.1 + v.glow * 1.35;
+
+                ctx.fillStyle = v.glow > 0.12
+                    ? `rgba(143, 224, 217, ${nodeAlpha.toFixed(4)})`
+                    : `rgba(255, 255, 255, ${nodeAlpha.toFixed(4)})`;
+                ctx.beginPath();
+                ctx.arc(v.x, v.y, nodeRadius, 0, Math.PI * 2);
+                ctx.fill();
+            }
         }
 
-        for (let i = 0; i < vertices.length; i++) {
-            const v = vertices[i];
-            const mult = zoneMultiplier(v.x, v.y);
-            if (mult <= 0.01) continue;
-
-            ctx.fillStyle = `rgba(255, 255, 255, ${(baseNodeAlpha * mult).toFixed(4)})`;
-            ctx.beginPath();
-            ctx.arc(v.x, v.y, 1.1, 0, Math.PI * 2);
-            ctx.fill();
+        if (!prefersReducedMotion) {
+            requestAnimationFrame(render);
         }
-
-        requestAnimationFrame(render);
     }
 
     render();
 }
 
+function updateRipples() {
+    for (let i = ripples.length - 1; i >= 0; i--) {
+        ripples[i].radius += 7.5;
+        if (ripples[i].radius >= ripples[i].maxRadius) {
+            ripples.splice(i, 1);
+        }
+    }
+    requestAnimationFrame(updateRipples);
+}
+requestAnimationFrame(updateRipples);
+
 createScopedHexNet(navbar, { fadeRight: true, alphaScale: 1 });
-document.querySelectorAll('.hero, .section--dark, .cta').forEach((el) => {
-    createScopedHexNet(el, { alphaScale: 0.9 });
+document.querySelectorAll('.hero, .page-hero, .section--dark, .cta').forEach((el) => {
+    createScopedHexNet(el, { alphaScale: 0.95 });
 });
 createScopedHexNet(document.querySelector('.footer'), { fadeBottom: true, alphaScale: 1 });
-
-const CAT_IMAGES = [
-    'images/Claptop.png',
-    'images/Cbox.png',
-    'images/Cturtle.png'
-];
-
-let catLayer = null;
-let activeCats = [];
-let spawnTimer = null;
-let catRafId = null;
-const MAX_CATS = 22;
-
-function ensureCatLayer() {
-    if (!catLayer) {
-        catLayer = document.createElement('div');
-        catLayer.className = 'cat-rain-layer';
-        catLayer.setAttribute('aria-hidden', 'true');
-        document.body.appendChild(catLayer);
-    }
-    return catLayer;
-}
-
-function spawnCat() {
-    if (!document.documentElement.classList.contains('cat')) return;
-    if (activeCats.length >= MAX_CATS) return;
-
-    const layer = ensureCatLayer();
-    const el = document.createElement('div');
-    const imgSrc = CAT_IMAGES[Math.floor(Math.random() * CAT_IMAGES.length)];
-    const size = 48 + Math.random() * 20;
-
-    el.className = 'cat';
-    el.style.width = `${size}px`;
-    el.style.height = `${size}px`;
-    el.style.backgroundImage = `url('${imgSrc}')`;
-
-    const catObj = {
-        el,
-        size,
-        x: Math.random() * Math.max(100, window.innerWidth - size),
-        y: -size - 10,
-        vx: (Math.random() - 0.5) * 0.4,
-        vy: 0.9 + Math.random() * 0.8,
-        rot: (Math.random() - 0.5) * 14,
-        vRot: (Math.random() - 0.5) * 0.35
-    };
-
-    layer.appendChild(el);
-    activeCats.push(catObj);
-}
-
-function updateCats() {
-    if (!document.documentElement.classList.contains('cat')) {
-        catRafId = null;
-        return;
-    }
-
-    const umbrellaRadius = 115;
-    const heightLimit = window.innerHeight + 90;
-
-    for (let i = activeCats.length - 1; i >= 0; i--) {
-        const c = activeCats[i];
-        const centerX = c.x + c.size / 2;
-        const centerY = c.y + c.size / 2;
-
-        if (pointer.x !== null && pointer.y !== null) {
-            const dx = centerX - pointer.x;
-            const dy = centerY - pointer.y;
-            const dist = Math.hypot(dx, dy);
-
-            if (dist > 0 && dist < umbrellaRadius) {
-                const strength = (umbrellaRadius - dist) / umbrellaRadius;
-                const dirX = dx >= 0 ? 1 : -1;
-                c.vx += (dx / dist || dirX) * strength * 0.65;
-                if (dy < 25) {
-                    c.vy = Math.max(0.35, c.vy - strength * 0.14);
-                }
-                c.vRot += dirX * strength * 0.18;
-            }
-        }
-
-        c.vx *= 0.97;
-        c.vRot *= 0.96;
-
-        const targetFall = 1.1;
-        c.vy += (targetFall - c.vy) * 0.02;
-
-        c.x += c.vx;
-        c.y += c.vy;
-        c.rot += c.vRot;
-
-        c.el.style.transform = `translate3d(${c.x.toFixed(1)}px, ${c.y.toFixed(1)}px, 0) rotate(${c.rot.toFixed(1)}deg)`;
-
-        if (c.y > heightLimit || c.x < -120 || c.x > window.innerWidth + 120) {
-            c.el.remove();
-            activeCats.splice(i, 1);
-        }
-    }
-
-    catRafId = requestAnimationFrame(updateCats);
-}
-
-function startRainingCats() {
-    stopRainingCats();
-    ensureCatLayer();
-    spawnCat();
-    spawnTimer = setInterval(spawnCat, 750);
-    catRafId = requestAnimationFrame(updateCats);
-}
-
-function stopRainingCats() {
-    if (spawnTimer) {
-        clearInterval(spawnTimer);
-        spawnTimer = null;
-    }
-    if (catRafId) {
-        cancelAnimationFrame(catRafId);
-        catRafId = null;
-    }
-    activeCats.forEach((c) => c.el.remove());
-    activeCats = [];
-}
-
-if (themeToggle) {
-    themeToggle.addEventListener('click', () => {
-        const isDark = document.documentElement.classList.toggle('dark');
-        themeToggle.setAttribute('aria-pressed', String(isDark));
-    });
-}
-
-if (catToggle) {
-    catToggle.addEventListener('click', () => {
-        const isCat = document.documentElement.classList.toggle('cat');
-        catToggle.setAttribute('aria-pressed', String(isCat));
-        if (isCat) {
-            startRainingCats();
-        } else {
-            stopRainingCats();
-        }
-    });
-}
 
 const form = document.querySelector('.contact-form');
 
 if (form) {
-    form.addEventListener('submit', (event) => {
+    form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+
         const nameInput = document.getElementById('name');
         const emailInput = document.getElementById('email');
         const phoneInput = document.getElementById('phone');
@@ -383,6 +341,8 @@ if (form) {
         const emailError = document.getElementById('email-error');
         const phoneError = document.getElementById('phone-error');
         const messageError = document.getElementById('message-error');
+        const statusEl = document.getElementById('form-status');
+        const submitBtn = document.getElementById('contact-submit-btn');
 
         let valid = true;
 
@@ -420,28 +380,58 @@ if (form) {
         }
 
         if (!valid) {
-            event.preventDefault();
+            if (statusEl) {
+                statusEl.style.color = '#C0392B';
+                statusEl.textContent = 'Please fix the highlighted fields above.';
+            }
             return;
         }
 
-        const action = form.getAttribute('action');
+        const actionUrl = form.getAttribute('action');
+        if (!actionUrl || actionUrl.includes('YOUR_FORM_ID')) {
+            if (statusEl) {
+                statusEl.textContent = 'Form endpoint not configured yet. Please email info.tarevin@gmail.com.';
+            }
+            return;
+        }
 
-        if (action && action.includes('YOUR_FORM_ID')) {
-            event.preventDefault();
+        const formData = new FormData(form);
+        const urlEncodedData = new URLSearchParams();
+        for (const [key, value] of formData.entries()) {
+            urlEncodedData.append(key, String(value).trim());
+        }
 
-            const organizationInput = document.getElementById('organization');
-            const designationInput = document.getElementById('designation');
+        if (submitBtn) {
+            submitBtn.disabled = true;
+            submitBtn.textContent = 'Sending...';
+        }
+        if (statusEl) statusEl.textContent = '';
 
-            const subject = 'Website enquiry from ' + nameInput.value.trim();
-            const body = 'Name: ' + nameInput.value.trim() + '\n' +
-                'Organization: ' + (organizationInput ? organizationInput.value.trim() : '') + '\n' +
-                'Designation: ' + (designationInput ? designationInput.value.trim() : '') + '\n' +
-                'Email: ' + emailInput.value.trim() + '\n' +
-                'Contact Number: ' + phoneInput.value.trim() + '\n' +
-                '\nMessage:\n' + messageInput.value.trim();
+        try {
+            await fetch(actionUrl, {
+                method: 'POST',
+                mode: 'no-cors',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'
+                },
+                body: urlEncodedData.toString()
+            });
 
-            window.location.href = 'mailto:info.tarevin@gmail.com?subject=' +
-                encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
+            form.reset();
+            if (statusEl) {
+                statusEl.style.color = 'var(--accent)';
+                statusEl.textContent = 'Thank you. Your message has been submitted to TAREVIN.';
+            }
+        } catch (error) {
+            if (statusEl) {
+                statusEl.style.color = '#C0392B';
+                statusEl.textContent = 'Network error sending message. Please try again or email info.tarevin@gmail.com.';
+            }
+        } finally {
+            if (submitBtn) {
+                submitBtn.disabled = false;
+                submitBtn.textContent = 'Send Message';
+            }
         }
     });
 }
@@ -452,13 +442,11 @@ function isValidEmail(value) {
 
 function isValidPhone(value) {
     const allowed = '0123456789+-() ';
-
     for (let i = 0; i < value.length; i++) {
         if (!allowed.includes(value[i])) {
             return false;
         }
     }
-
     return value.length >= 7;
 }
 
@@ -477,8 +465,6 @@ const articleReader = document.getElementById('article-reader');
 const backToArticlesBtn = document.getElementById('back-to-articles');
 
 if (articlesGrid) {
-    let loadedArticles = [];
-
     function showArticleList() {
         if (articleReader) articleReader.style.display = 'none';
         articlesGrid.style.display = 'grid';
@@ -492,7 +478,8 @@ if (articlesGrid) {
 
         const bodyEl = document.getElementById('reader-body');
         bodyEl.innerHTML = '';
-        article.content.forEach((paragraph) => {
+        const paragraphs = article._paragraphs || article.content || [];
+        paragraphs.forEach((paragraph) => {
             const p = document.createElement('p');
             p.className = 'section__text';
             p.textContent = paragraph;
@@ -508,11 +495,10 @@ if (articlesGrid) {
         backToArticlesBtn.addEventListener('click', showArticleList);
     }
 
-fetch('articles.json')
+    fetch('articles.json')
         .then((res) => res.json())
         .then((data) => {
             const articles = Array.isArray(data) ? data : (data.articles || []);
-            loadedArticles = articles;
             articlesGrid.innerHTML = '';
 
             if (!articles.length) {
